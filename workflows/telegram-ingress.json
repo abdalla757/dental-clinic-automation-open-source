@@ -1,0 +1,248 @@
+{
+  "name": "Dental Phase 2 | Telegram Ingress",
+  "active": false,
+  "nodes": [
+    {
+      "id": "7e629633-8200-4fc3-86aa-000000000001",
+      "name": "Telegram HTTPS POST",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        160
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "clinic-demo-telegram-ingress",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "00000000-0000-4000-8000-000000000021",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Demo Telegram — Webhook Header Auth"
+        }
+      }
+    },
+    {
+      "id": "7e629633-8200-4fc3-86aa-000000000002",
+      "name": "Normalize private update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        160
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function normalizeTelegramUpdate(body) {\n    const bad = { status: 'invalid' };\n    if (!body || typeof body !== 'object' || Array.isArray(body)) return bad;\n    const whole = (value, minimum) => Number.isSafeInteger(value) && value >= minimum;\n    if (!whole(body.update_id, 0)) return bad;\n\n    const callback = body.callback_query;\n    const message = callback?.message ?? body.message;\n    if (!message || typeof message !== 'object' || Array.isArray(message) || (callback && body.message)) return bad;\n    const from = callback ? callback.from : message.from;\n    const chat = message.chat;\n    if (!whole(from?.id, 1) || typeof chat?.type !== 'string' || !Number.isSafeInteger(chat.id)) return bad;\n    const update = {\n        update_id: body.update_id,\n        sender_id: from.id,\n        chat_id: chat.type === 'private' ? chat.id : from.id,\n        kind: 'unsupported',\n        value: null,\n        callback_id: null,\n    };\n    if (chat.type !== 'private' || from.is_bot === true) {\n        update.kind = 'ignore';\n    } else if (!whole(chat.id, 1)) {\n        return bad;\n    } else if (callback) {\n        if (typeof callback.id !== 'string' || !callback.id || callback.id.length > 128\n            || typeof callback.data !== 'string' || callback.data.length > 64) return bad;\n        update.kind = 'callback';\n        update.callback_id = callback.id;\n        update.value = callback.data;\n    } else if (message.contact && typeof message.contact === 'object') {\n        update.kind = 'contact';\n        update.value = JSON.stringify({\n            phone: typeof message.contact.phone_number === 'string' ? message.contact.phone_number.slice(0, 65) : '',\n            owner: whole(message.contact.user_id, 1) ? message.contact.user_id : null,\n        });\n    } else if (typeof message.text === 'string') {\n        const text = message.text.trim();\n        if (text.length > 4096) return bad;\n        const command = /^\\/(start|help|cancel)(?:@[a-z0-9_]+)?(?:\\s|$)/i.exec(text);\n        if (command) update.kind = command[1].toLowerCase();\n        else if (text && !text.startsWith('/')) {\n            update.kind = 'text';\n            update.value = text;\n        }\n    }\n    return { status: 'valid', update };\n}\nreturn [{json: normalizeTelegramUpdate($input.first().json.body)}];"
+      }
+    },
+    {
+      "id": "7e629633-8200-4fc3-86aa-000000000003",
+      "name": "Valid update",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        440,
+        160
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "condition",
+              "leftValue": "={{ $json.status === 'valid' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7e629633-8200-4fc3-86aa-000000000004",
+      "name": "Commit durable receipt",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        660,
+        60
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "select dental_clinic.telegram_bridge('receive', $1::jsonb) as result;",
+        "options": {
+          "connectionTimeout": 5,
+          "queryReplacement": "={{ [JSON.stringify($json.update)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "name": "Demo Telegram — Restricted PostgreSQL"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 500,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "7e629633-8200-4fc3-86aa-000000000005",
+      "name": "Choose receipt response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function receiptHttpStatus(result) {\n    if (result?.status === 'received' || result?.status === 'duplicate') return 200;\n    if (result?.status === 'conflict') return 409;\n    if (result?.status === 'invalid') return 400;\n    return 503;\n}\nreturn [{json: {statusCode: receiptHttpStatus($input.first().json.result)}}];"
+      }
+    },
+    {
+      "id": "7e629633-8200-4fc3-86aa-000000000006",
+      "name": "Reply after receipt",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "respondWith": "noData",
+        "options": {
+          "responseCode": "={{ $json.statusCode }}"
+        }
+      }
+    },
+    {
+      "id": "7e629633-8200-4fc3-86aa-000000000007",
+      "name": "Reject malformed update",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        660,
+        280
+      ],
+      "parameters": {
+        "respondWith": "noData",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "7e629633-8200-4fc3-86aa-000000000008",
+      "name": "Receipt unavailable",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        880,
+        180
+      ],
+      "parameters": {
+        "respondWith": "noData",
+        "options": {
+          "responseCode": 503
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram HTTPS POST": {
+      "main": [
+        [
+          {
+            "node": "Normalize private update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize private update": {
+      "main": [
+        [
+          {
+            "node": "Valid update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid update": {
+      "main": [
+        [
+          {
+            "node": "Commit durable receipt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject malformed update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Commit durable receipt": {
+      "main": [
+        [
+          {
+            "node": "Choose receipt response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Receipt unavailable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Choose receipt response": {
+      "main": [
+        [
+          {
+            "node": "Reply after receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": false,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveExecutionProgress": false,
+    "executionTimeout": 60,
+    "errorWorkflow": "ClinicDemoError001"
+  }
+}

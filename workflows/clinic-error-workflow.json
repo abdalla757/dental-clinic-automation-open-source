@@ -1,0 +1,91 @@
+{
+  "name": "Dental Clinic | Operator Error Alerts",
+  "active": false,
+  "nodes": [
+    {
+      "id": "7e629633-8200-4fc3-86aa-000000000001",
+      "name": "Unexpected workflow failure",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "7e629633-8200-4fc3-86aa-000000000002",
+      "name": "Format safe error metadata",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function formatClinicError(input, config) {\n    const chat = String(config.operatorChatId ?? '');\n    if (!/^-?[1-9][0-9]{0,15}$/.test(chat)) {\n        throw new Error('Configure an authorized operator Telegram chat before enabling alerts');\n    }\n    const workflow = config.workflows.find(({ name }) => name === input?.workflow?.name);\n    if (!workflow) return null;\n    const error = input.execution?.error ?? input.trigger?.error;\n    const node = input.execution?.lastNodeExecuted ?? error?.node?.name ?? input.trigger?.node?.name;\n    const details = [\n        'Dental clinic workflow failure',\n        'Workflow: ' + workflow.name,\n        ...(workflow.nodes.includes(node) ? ['Node: ' + node] : []),\n        'Error: ' + (input.trigger ? 'Workflow trigger failed.' : 'Unexpected execution failure. Review the n8n execution.'),\n        'Time (UTC): ' + new Date().toISOString(),\n    ];\n    const execution = String(input.execution?.id ?? '');\n    if (/^[1-9][0-9]{0,19}$/.test(execution)) {\n        details.push('Execution: ' + execution);\n        try {\n            const base = new URL(config.editorBaseUrl);\n            const link = new URL(input.execution.url);\n            const suffix = '/workflow/' + input.workflow.id + '/executions/' + execution;\n            if (['http:', 'https:'].includes(base.protocol) && link.origin === base.origin\n                && /^[A-Za-z0-9_-]{1,40}$/.test(input.workflow.id) &&\n                link.pathname === base.pathname.replace(/\\/$/, '') + suffix) {\n                details.push('Execution URL: ' + link.origin + link.pathname);\n            }\n        } catch {\n            // Trigger failures and unsaved executions may have no link.\n        }\n    }\n    return { chat, text: details.join('\\n') };\n}\nconst alert = formatClinicError($input.first().json, {\"operatorChatId\":\"\",\"editorBaseUrl\":\"\",\"workflows\":[{\"name\":\"Dental Phase 2 | Telegram Ingress\",\"nodes\":[\"Telegram HTTPS POST\",\"Normalize private update\",\"Valid update\",\"Commit durable receipt\",\"Choose receipt response\",\"Reply after receipt\",\"Reject malformed update\",\"Receipt unavailable\"]},{\"name\":\"Dental Phase 2 | Process Updates and Deliver Replies\",\"nodes\":[\"Check for work\",\"Process and claim\",\"Reply was claimed\",\"Has a callback to acknowledge\",\"Acknowledge button\",\"Reply requests patient contact\",\"Ask for Telegram contact\",\"Reply includes buttons\",\"Route Telegram keyboard\",\"Send Telegram keyboard 1\",\"Send Telegram keyboard 2\",\"Send Telegram keyboard 11\",\"Send Telegram keyboard 21\",\"Send Telegram keyboard 111\",\"Send Telegram keyboard 211\",\"Send Telegram keyboard 221\",\"Send Telegram keyboard 222\",\"Send Telegram keyboard 311\",\"Send Telegram keyboard 1111\",\"Send Telegram keyboard 1211\",\"Send Telegram keyboard 2111\",\"Send Telegram keyboard 2211\",\"Send Telegram keyboard 2221\",\"Send Telegram keyboard 3111\",\"Send Telegram keyboard 3211\",\"Send Telegram keyboard 3311\",\"Send Telegram keyboard 11111\",\"Send Telegram keyboard 11211\",\"Send Telegram keyboard 22111\",\"Send Telegram keyboard 22211\",\"Send Telegram keyboard 22221\",\"Send Telegram keyboard 31111\",\"Send Telegram keyboard 32111\",\"Send Telegram keyboard 33111\",\"Send Telegram keyboard 33211\",\"Send Telegram keyboard 33311\",\"Send Telegram keyboard 111111\",\"Send Telegram keyboard 111211\",\"Send Telegram keyboard 222111\",\"Send Telegram keyboard 222211\",\"Send Telegram keyboard 222221\",\"Send Telegram keyboard 331111\",\"Send Telegram keyboard 332111\",\"Send Telegram keyboard 333111\",\"Send Telegram keyboard 333211\",\"Send Telegram keyboard 333311\",\"Send Telegram keyboard 1111111\",\"Send Telegram keyboard 1111211\",\"Send Telegram keyboard 3331111\",\"Send Telegram keyboard 3332111\",\"Send Telegram keyboard 3333111\",\"Send Telegram keyboard 3333211\",\"Send Telegram keyboard 3333311\",\"Send Telegram keyboard 11111111\",\"Send Telegram keyboard 11111211\",\"Send Telegram keyboard 33331111\",\"Send Telegram keyboard 33332111\",\"Send Telegram keyboard 33333111\",\"Send Telegram keyboard 33333211\",\"Send Telegram keyboard 33333311\",\"Send Telegram keyboard 111111111\",\"Send Telegram keyboard 111111211\",\"Send Telegram keyboard 333331111\",\"Send Telegram keyboard 333332111\",\"Send Telegram keyboard 333333111\",\"Send Telegram keyboard 333333211\",\"Send Telegram keyboard 333333311\",\"Send Telegram keyboard 3333331111\",\"Send Telegram keyboard 3333332111\",\"Send Telegram keyboard 3333333111\",\"Send Telegram keyboard 3333333211\",\"Send Telegram keyboard 3333333311\",\"Send Telegram keyboard 33333331111\",\"Send Telegram keyboard 33333332111\",\"Send Telegram keyboard 33333333111\",\"Send Telegram keyboard 33333333211\",\"Reject unsupported Telegram keyboard\",\"Send Telegram reply\",\"Classify Telegram result\",\"Record delivery outcome\"]},{\"name\":\"Dental Clinic | Administrative Assistant Worker\",\"nodes\":[\"Poll assistant jobs\",\"Claim assistant job\",\"Job claimed\",\"Read published knowledge\",\"Build minimized context\",\"Published facts are available\",\"Select administrative facts\",\"OpenRouter Chat Model\",\"Structured Output Parser\",\"Validate and render facts\",\"Classify inference failure\",\"Choose deterministic fallback\",\"Complete assistant job\"]}]});\nreturn alert ? [{json: alert}] : [];"
+      }
+    },
+    {
+      "id": "7e629633-8200-4fc3-86aa-000000000003",
+      "name": "Notify authorized operator",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $json.chat }}",
+        "text": "={{ $json.text }}",
+        "replyMarkup": "none",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "name": "Demo Alerts — Telegram API"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Unexpected workflow failure": {
+      "main": [
+        [
+          {
+            "node": "Format safe error metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format safe error metadata": {
+      "main": [
+        [
+          {
+            "node": "Notify authorized operator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": false,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveExecutionProgress": false,
+    "executionTimeout": 60
+  },
+  "id": "ClinicDemoError001"
+}
